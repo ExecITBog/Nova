@@ -1,0 +1,122 @@
+# ===================================================================
+#  screwdriver but in english
+# ===================================================================
+
+# Enable ANSI/VT processing for hex color output
+try {
+    $vtSig = @'
+[DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr GetStdHandle(int nStdHandle);
+[DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+[DllImport("kernel32.dll", SetLastError=true)] public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+'@
+    $vtType = Add-Type -MemberDefinition $vtSig -Name "VT" -Namespace "Win32" -PassThru -ErrorAction Stop
+    $hOut = $vtType::GetStdHandle(-11)
+    $mode = 0
+    if ($vtType::GetConsoleMode($hOut, [ref]$mode)) {
+        $vtType::SetConsoleMode($hOut, ($mode -bor 0x0004)) | Out-Null
+    }
+} catch { }
+
+# Header banner
+$esc = [char]27
+$bannerWidth = 24
+Write-Host ""
+Write-Host "$esc[48;2;53;154;166m$esc[97m$(" EXECUTEL ".PadRight($bannerWidth))$esc[0m"
+Write-Host "$esc[48;2;191;130;25m$esc[97m$(" Screwdriver by Nova ".PadRight($bannerWidth))$esc[0m"
+Write-Host ""
+
+# Verify administrator privileges
+if (-NOT ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole] "Administrator")) {
+    Write-Host "[-] This script must be run as Administrator." -ForegroundColor Red
+    return
+}
+
+Write-Host "[+] Starting HWID-based setup..." -ForegroundColor Cyan
+
+# 1. Detect installed Windows edition
+$editionId = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion").EditionID
+Write-Host "[+] Detected edition: $editionId"
+
+# 2. Map edition to generic key and ticket filename
+$configMap = @{
+    "Professional"        = @{ Key = "VK7JG-NPHTM-C97JM-9MPGT-3V66T"; Ticket = "Pro.xml" }
+    "ProfessionalN"       = @{ Key = "2B87N-8KFHP-DKV6R-Y2C8J-PKCKT"; Ticket = "Pro.N.xml" }
+    "Core"                = @{ Key = "YTMG3-N6DKC-DKB77-7M9GH-8HVX7"; Ticket = "Home.xml" }
+    "CoreN"               = @{ Key = "4CPRK-NM3K3-X6XXQ-RXX86-WXCHW"; Ticket = "Home.N.xml" }
+    "CoreSingleLanguage"  = @{ Key = "BT79Q-G7N6G-PGBYW-4YWX6-6F4BT"; Ticket = "Home.Single.Language.xml" }
+    "CoreCountrySpecific" = @{ Key = "N2434-X9D7W-8PF6X-8DV9T-8TYMD"; Ticket = "Home.China.xml" }
+    "Enterprise"          = @{ Key = "XGVPP-NMH47-7TTHJ-W3FW7-8HV2C"; Ticket = "Enterprise.xml" }
+    "EnterpriseN"         = @{ Key = "3V6Q6-NQXCX-V8YXR-9QCYV-QPFCT"; Ticket = "Enterprise.N.xml" }
+    "Education"           = @{ Key = "YNMGQ-8RYV3-4PGQ3-C8XTP-7CFBY"; Ticket = "Education.xml" }
+    "EducationN"          = @{ Key = "84NGF-MHBT6-FXBX8-QWJK7-DRR8H"; Ticket = "Education.N.xml" }
+    "ProfessionalEducation" = @{ Key = "8PTT6-RNW4C-6V7J2-C2D3X-MHBPB"; Ticket = "Pro.Education.xml" }
+    "ProfessionalEducationN"= @{ Key = "GJTYN-HDMQY-FRR76-HVGC7-QPF8P"; Ticket = "Pro.Education.N.xml" }
+    "ProfessionalWorkstation"= @{ Key = "DXG7C-N36C4-C4HTG-X4T3X-2YV77"; Ticket = "Pro.for.Workstations.xml" }
+    "ProfessionalWorkstationN"=@{ Key = "WYPNQ-8C467-V2W6J-TX4WX-WT2RQ"; Ticket = "Pro.N.for.Workstations.xml" }
+    "EnterpriseS"         = @{ Key = "43TBQ-NH92J-XKTM7-KT3KK-P39PB"; Ticket = "Enterprise.LTSC.2019.xml" }
+    "IoTEnterprise"       = @{ Key = "XQQYW-NFFMW-XJPBH-K8732-CKFFD"; Ticket = "IoT.Enterprise.xml" }
+    "IoTEnterpriseLTSC"   = @{ Key = "CGK42-GYN6Y-VD22B-BX98W-J8JXD"; Ticket = "IoT.Enterprise.LTSC.2024.xml" }
+}
+
+if (-not $configMap.ContainsKey($editionId)) {
+    Write-Host "[-] No automatic configuration found for edition '$editionId'." -ForegroundColor Red
+    Write-Host "    Please consult the manual procedure for this edition." -ForegroundColor Yellow
+    return
+}
+
+$key = $configMap[$editionId].Key
+$ticketName = $configMap[$editionId].Ticket
+$ticketUrl = "https://github.com/massgravel/hwid-kms38-tickets/releases/latest/download/$ticketName"
+
+Write-Host "[+] Generic key to install: $key"
+Write-Host "[+] Ticket to download: $ticketName"
+
+# 3. User confirmation
+$confirmation = Read-Host "Do you want to continue with the process? (Y/N)"
+if ($confirmation -ne 'Y' -and $confirmation -ne 'y') {
+    Write-Host "[+] Operation cancelled by user." -ForegroundColor Yellow
+    return
+}
+
+# 4. Create ticket directory if not present
+$ticketDir = "C:\ProgramData\Microsoft\Windows\ClipSVC\GenuineTicket"
+if (-not (Test-Path $ticketDir)) {
+    New-Item -Path $ticketDir -ItemType Directory -Force | Out-Null
+    Write-Host "[+] GenuineTicket directory created."
+}
+
+# 5. Download the ticket
+$ticketPath = Join-Path $ticketDir $ticketName
+try {
+    Write-Host "[+] Downloading ticket from GitHub..."
+    Invoke-WebRequest -Uri $ticketUrl -OutFile $ticketPath -UseBasicParsing -ErrorAction Stop
+    Write-Host "[+] Ticket successfully downloaded to: $ticketPath" -ForegroundColor Green
+} catch {
+    Write-Host "[-] Failed to download ticket: $_" -ForegroundColor Red
+    return
+}
+
+# 6. Install the generic key with slmgr
+Write-Host "[+] Installing product key..."
+$slmgrIpk = Start-Process -FilePath "cscript.exe" -ArgumentList "//nologo $env:windir\system32\slmgr.vbs /ipk $key" -Wait -PassThru -NoNewWindow
+if ($slmgrIpk.ExitCode -ne 0) {
+    Write-Host "[-] slmgr /ipk failed with code: $($slmgrIpk.ExitCode)" -ForegroundColor Red
+    return
+}
+Write-Host "[+] Product key installed successfully."
+
+# 7. Apply ticket and force refresh
+Write-Host "[+] Applying ticket with clipup..."
+$clipup = Start-Process -FilePath "clipup.exe" -ArgumentList "-v -o" -Wait -PassThru -NoNewWindow
+if ($clipup.ExitCode -ne 0) {
+    Write-Host "[-] clipup failed with code: $($clipup.ExitCode). You may try restarting the ClipSVC service and re-running 'clipup -v -o'." -ForegroundColor Yellow
+}
+
+Write-Host "[+] Forcing refresh with slmgr /ato..."
+Start-Process -FilePath "cscript.exe" -ArgumentList "//nologo $env:windir\system32\slmgr.vbs /ato" -Wait -NoNewWindow
+
+# 8. Verify final status
+Write-Host "[+] Verifying current status..." -ForegroundColor Cyan
+Start-Process -FilePath "cscript.exe" -ArgumentList "//nologo $env:windir\system32\slmgr.vbs /xpr" -Wait -NoNewWindow
+
+Write-Host "[+] Process completed. Review the status shown above." -ForegroundColor Green
