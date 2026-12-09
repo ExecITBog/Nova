@@ -1,7 +1,6 @@
 # ===================================================================
-#  Activación de Windows por HWID (Método del Ticket Pre-generado)
-#  Basado en la documentación manual de massgrave.dev
-#  Ejecutar en PowerShell como Administrador
+#  Screwdriver / Executel
+#  m4ssgr4ve same same, but different
 # ===================================================================
 
 # Verificar privilegios de administrador
