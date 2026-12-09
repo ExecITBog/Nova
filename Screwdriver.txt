@@ -1,0 +1,105 @@
+# ===================================================================
+#  Activación de Windows por HWID (Método del Ticket Pre-generado)
+#  Basado en la documentación manual de massgrave.dev
+#  Ejecutar en PowerShell como Administrador
+# ===================================================================
+
+# Verificar privilegios de administrador
+if (-NOT ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole] "Administrator")) {
+    Write-Host "[-] Este script debe ejecutarse como Administrador." -ForegroundColor Red
+    return
+}
+
+Write-Host "[+] Iniciando proceso de activación por HWID..." -ForegroundColor Cyan
+
+# 1. Detectar la edición de Windows instalada
+$editionId = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion").EditionID
+Write-Host "[+] Edición detectada: $editionId"
+
+# 2. Mapeo de la edición a la clave genérica y al nombre del archivo del ticket
+#    Basado en la tabla oficial: https://massgrave.dev/manual_hwid_activation
+$activationMap = @{
+    "Professional"        = @{ Key = "VK7JG-NPHTM-C97JM-9MPGT-3V66T"; Ticket = "Pro.xml" }
+    "ProfessionalN"       = @{ Key = "2B87N-8KFHP-DKV6R-Y2C8J-PKCKT"; Ticket = "Pro.N.xml" }
+    "Core"                = @{ Key = "YTMG3-N6DKC-DKB77-7M9GH-8HVX7"; Ticket = "Home.xml" }
+    "CoreN"               = @{ Key = "4CPRK-NM3K3-X6XXQ-RXX86-WXCHW"; Ticket = "Home.N.xml" }
+    "CoreSingleLanguage"  = @{ Key = "BT79Q-G7N6G-PGBYW-4YWX6-6F4BT"; Ticket = "Home.Single.Language.xml" }
+    "CoreCountrySpecific" = @{ Key = "N2434-X9D7W-8PF6X-8DV9T-8TYMD"; Ticket = "Home.China.xml" }
+    "Enterprise"          = @{ Key = "XGVPP-NMH47-7TTHJ-W3FW7-8HV2C"; Ticket = "Enterprise.xml" }
+    "EnterpriseN"         = @{ Key = "3V6Q6-NQXCX-V8YXR-9QCYV-QPFCT"; Ticket = "Enterprise.N.xml" }
+    "Education"           = @{ Key = "YNMGQ-8RYV3-4PGQ3-C8XTP-7CFBY"; Ticket = "Education.xml" }
+    "EducationN"          = @{ Key = "84NGF-MHBT6-FXBX8-QWJK7-DRR8H"; Ticket = "Education.N.xml" }
+    "ProfessionalEducation" = @{ Key = "8PTT6-RNW4C-6V7J2-C2D3X-MHBPB"; Ticket = "Pro.Education.xml" }
+    "ProfessionalEducationN"= @{ Key = "GJTYN-HDMQY-FRR76-HVGC7-QPF8P"; Ticket = "Pro.Education.N.xml" }
+    "ProfessionalWorkstation"= @{ Key = "DXG7C-N36C4-C4HTG-X4T3X-2YV77"; Ticket = "Pro.for.Workstations.xml" }
+    "ProfessionalWorkstationN"=@{ Key = "WYPNQ-8C467-V2W6J-TX4WX-WT2RQ"; Ticket = "Pro.N.for.Workstations.xml" }
+    "EnterpriseS"         = @{ Key = "43TBQ-NH92J-XKTM7-KT3KK-P39PB"; Ticket = "Enterprise.LTSC.2019.xml" }
+    "IoTEnterprise"       = @{ Key = "XQQYW-NFFMW-XJPBH-K8732-CKFFD"; Ticket = "IoT.Enterprise.xml" }
+    "IoTEnterpriseLTSC"   = @{ Key = "CGK42-GYN6Y-VD22B-BX98W-J8JXD"; Ticket = "IoT.Enterprise.LTSC.2024.xml" }
+}
+
+if (-not $activationMap.ContainsKey($editionId)) {
+    Write-Host "[-] No se encontró una configuración automática para la edición '$editionId'." -ForegroundColor Red
+    Write-Host "    Por favor, consulta la tabla manual en: https://massgrave.dev/manual_hwid_activation" -ForegroundColor Yellow
+    return
+}
+
+$key = $activationMap[$editionId].Key
+$ticketName = $activationMap[$editionId].Ticket
+$ticketUrl = "https://github.com/massgravel/hwid-kms38-tickets/releases/latest/download/$ticketName"
+
+Write-Host "[+] Clave genérica a instalar: $key"
+Write-Host "[+] Ticket a descargar: $ticketName"
+
+# 3. Confirmación del usuario
+$confirmation = Read-Host "¿Deseas continuar con la activación? (S/N)"
+if ($confirmation -ne 'S' -and $confirmation -ne 's') {
+    Write-Host "[+] Operación cancelada por el usuario." -ForegroundColor Yellow
+    return
+}
+
+# 4. Crear el directorio para el ticket si no existe
+$ticketDir = "C:\ProgramData\Microsoft\Windows\ClipSVC\GenuineTicket"
+if (-not (Test-Path $ticketDir)) {
+    New-Item -Path $ticketDir -ItemType Directory -Force | Out-Null
+    Write-Host "[+] Directorio GenuineTicket creado."
+}
+
+# 5. Descargar el ticket
+$ticketPath = Join-Path $ticketDir $ticketName
+try {
+    Write-Host "[+] Descargando ticket desde GitHub..."
+    Invoke-WebRequest -Uri $ticketUrl -OutFile $ticketPath -UseBasicParsing -ErrorAction Stop
+    Write-Host "[+] Ticket descargado correctamente en: $ticketPath" -ForegroundColor Green
+} catch {
+    Write-Host "[-] Error al descargar el ticket: $_" -ForegroundColor Red
+    return
+}
+
+# 6. Instalar la clave genérica con slmgr
+Write-Host "[+] Instalando clave de producto..."
+$slmgrIpk = Start-Process -FilePath "cscript.exe" -ArgumentList "//nologo $env:windir\system32\slmgr.vbs /ipk $key" -Wait -PassThru -NoNewWindow
+if ($slmgrIpk.ExitCode -ne 0) {
+    Write-Host "[-] slmgr /ipk falló con código: $($slmgrIpk.ExitCode)" -ForegroundColor Red
+    return
+}
+Write-Host "[+] Clave instalada correctamente."
+
+# 7. Aplicar el ticket y forzar la activación
+Write-Host "[+] Aplicando ticket con clipup..."
+$clipup = Start-Process -FilePath "clipup.exe" -ArgumentList "-v -o" -Wait -PassThru -NoNewWindow
+if ($clipup.ExitCode -ne 0) {
+    Write-Host "[-] clipup falló con código: $($clipup.ExitCode). Puedes intentar reiniciar el servicio ClipSVC y volver a ejecutar 'clipup -v -o'." -ForegroundColor Yellow
+    # Como alternativa, se puede intentar reiniciar el servicio y reintentar
+    # Start-Service ClipSVC -ErrorAction SilentlyContinue
+    # Start-Process clipup.exe -ArgumentList "-v -o" -Wait -NoNewWindow
+}
+
+Write-Host "[+] Forzando activación con slmgr /ato..."
+Start-Process -FilePath "cscript.exe" -ArgumentList "//nologo $env:windir\system32\slmgr.vbs /ato" -Wait -NoNewWindow
+
+# 8. Verificar el estado final
+Write-Host "[+] Verificando estado de activación..." -ForegroundColor Cyan
+Start-Process -FilePath "cscript.exe" -ArgumentList "//nologo $env:windir\system32\slmgr.vbs /xpr" -Wait -NoNewWindow
+
+Write-Host "[+] Proceso completado. Revisa el estado mostrado arriba." -ForegroundColor Green
